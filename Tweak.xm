@@ -4,21 +4,95 @@
 #import <objc/runtime.h>
 
 static NSMutableDictionary<NSString *, NSNumber *> *LAAlignmentByLyric;
-static NSRegularExpression *LATimestampExpression;
 static char LAApplyingAlignmentKey;
 
 static void LAInitializeState(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        LAAlignmentByLyric = [NSMutableDictionary dictionary];
-        LATimestampExpression = [NSRegularExpression regularExpressionWithPattern:@"\\[(?:[0-9]{1,3}:)?[0-9]{1,2}:[0-9]{2}(?:\\.[0-9]{1,3})?\\]" options:0 error:nil];
+        LAAlignmentByLyric = [[NSMutableDictionary alloc] init];
     });
 }
 
-static NSString *LANormalizedLyric(NSString *text) {
+static NSUInteger LAConsumeDigits(NSString *text, NSUInteger *index, NSUInteger maximum) {
+    NSUInteger count = 0;
+    NSUInteger length = text.length;
+    while (*index < length && count < maximum) {
+        unichar character = [text characterAtIndex:*index];
+        if (character < '0' || character > '9') break;
+        (*index)++;
+        count++;
+    }
+    return count;
+}
+
+static BOOL LAMatchTimestampAt(NSString *text, NSUInteger start, NSRange *matchedRange) {
+    NSUInteger length = text.length;
+    if (start >= length || [text characterAtIndex:start] != '[') return NO;
+
+    NSUInteger cursor = start + 1;
+    NSUInteger firstFieldDigits = LAConsumeDigits(text, &cursor, 3);
+    if (firstFieldDigits == 0 || cursor >= length || [text characterAtIndex:cursor] != ':') return NO;
+    cursor++;
+
+    NSUInteger secondFieldDigits = LAConsumeDigits(text, &cursor, 2);
+    if (secondFieldDigits == 0) return NO;
+
+    if (cursor < length && [text characterAtIndex:cursor] == ':') {
+        // Hours:minutes:seconds. The first field may contain one to three digits.
+        cursor++;
+        if (LAConsumeDigits(text, &cursor, 2) != 2) return NO;
+    } else {
+        // Minutes:seconds. Seconds must be exactly two digits.
+        if (firstFieldDigits > 2 || secondFieldDigits != 2) return NO;
+    }
+
+    if (cursor < length && [text characterAtIndex:cursor] == '.') {
+        cursor++;
+        NSUInteger fractionDigits = LAConsumeDigits(text, &cursor, 3);
+        if (fractionDigits == 0) return NO;
+    }
+
+    if (cursor >= length || [text characterAtIndex:cursor] != ']') return NO;
+    if (matchedRange) *matchedRange = NSMakeRange(start, cursor - start + 1);
+    return YES;
+}
+
+static NSString *LARemoveTimestamps(NSString *text, BOOL *foundTimestamp) {
+    if (foundTimestamp) *foundTimestamp = NO;
     if (![text isKindOfClass:NSString.class]) return @"";
-    LAInitializeState();
-    NSString *withoutTimes = [LATimestampExpression stringByReplacingMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:@""];
+
+    NSMutableString *clean = [NSMutableString stringWithCapacity:text.length];
+    NSUInteger segmentStart = 0;
+    NSUInteger cursor = 0;
+    NSUInteger length = text.length;
+
+    while (cursor < length) {
+        NSRange match = NSMakeRange(NSNotFound, 0);
+        if ([text characterAtIndex:cursor] == '[' && LAMatchTimestampAt(text, cursor, &match)) {
+            if (cursor > segmentStart) {
+                [clean appendString:[text substringWithRange:NSMakeRange(segmentStart, cursor - segmentStart)]];
+            }
+            cursor = NSMaxRange(match);
+            segmentStart = cursor;
+            if (foundTimestamp) *foundTimestamp = YES;
+            continue;
+        }
+        cursor++;
+    }
+
+    if (segmentStart < length) {
+        [clean appendString:[text substringWithRange:NSMakeRange(segmentStart, length - segmentStart)]];
+    }
+    return clean;
+}
+
+static NSString *LANormalizedLyric(NSString *text, BOOL *foundTimestamp) {
+    if (![text isKindOfClass:NSString.class]) {
+        if (foundTimestamp) *foundTimestamp = NO;
+        return @"";
+    }
+
+    NSString *withoutTimes = LARemoveTimestamps(text, foundTimestamp);
     NSMutableArray<NSString *> *words = [NSMutableArray array];
     for (NSString *part in [withoutTimes componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
         if (part.length) [words addObject:part];
@@ -57,10 +131,10 @@ static NSString *LAProcessLyrics(NSString *raw, BOOL resetWithoutDirectives) {
             continue;
         }
 
-        NSRange wholeRange = NSMakeRange(0, line.length);
-        if ([LATimestampExpression numberOfMatchesInString:line options:0 range:wholeRange] > 0) {
+        BOOL hasTimestamp = NO;
+        NSString *lyric = LANormalizedLyric(line, &hasTimestamp);
+        if (hasTimestamp) {
             hasTimedLine = YES;
-            NSString *lyric = LANormalizedLyric(line);
             if (lyric.length) nextAlignment[lyric] = @(currentAlignment);
         }
         [cleanLines addObject:line];
@@ -79,7 +153,9 @@ static NSString *LAProcessLyrics(NSString *raw, BOOL resetWithoutDirectives) {
 
 static void LAApplyAlignment(UILabel *label) {
     if (!label || !label.text.length || [objc_getAssociatedObject(label, &LAApplyingAlignmentKey) boolValue]) return;
-    NSString *key = LANormalizedLyric(label.text);
+    LAInitializeState();
+
+    NSString *key = LANormalizedLyric(label.text, NULL);
     if (!key.length) return;
 
     NSNumber *value = nil;
@@ -157,6 +233,5 @@ static void LAApplyAlignment(UILabel *label) {
 %end
 
 %ctor {
-    LAInitializeState();
     %init;
 }
