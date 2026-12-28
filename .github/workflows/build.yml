@@ -8,9 +8,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    env:
-      THEOS: ${{ runner.temp }}/theos
-      CI: "true"
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -18,7 +15,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export THEOS="$RUNNER_TEMP/theos"
+          export CI=true
           curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos | bash
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           echo "$THEOS/bin" >> "$GITHUB_PATH"
       - name: Build package
         shell: bash
