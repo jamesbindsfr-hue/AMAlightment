@@ -1,9 +1,11 @@
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 
 static NSMutableDictionary<NSString *, NSNumber *> *LAAlignmentByLyric;
 static NSRegularExpression *LATimestampExpression;
+static char LAApplyingAlignmentKey;
 
 static void LAInitializeState(void) {
     static dispatch_once_t onceToken;
@@ -76,7 +78,7 @@ static NSString *LAProcessLyrics(NSString *raw, BOOL resetWithoutDirectives) {
 }
 
 static void LAApplyAlignment(UILabel *label) {
-    if (!label || !label.text.length) return;
+    if (!label || !label.text.length || [objc_getAssociatedObject(label, &LAApplyingAlignmentKey) boolValue]) return;
     NSString *key = LANormalizedLyric(label.text);
     if (!key.length) return;
 
@@ -95,7 +97,14 @@ static void LAApplyAlignment(UILabel *label) {
         NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
         paragraph.alignment = alignment;
         [updated addAttribute:NSParagraphStyleAttributeName value:paragraph range:NSMakeRange(0, updated.length)];
-        if (![updated isEqualToAttributedString:attributed]) label.attributedText = updated;
+        if (![updated isEqualToAttributedString:attributed]) {
+            objc_setAssociatedObject(label, &LAApplyingAlignmentKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            @try {
+                label.attributedText = updated;
+            } @finally {
+                objc_setAssociatedObject(label, &LAApplyingAlignmentKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
     }
 }
 
