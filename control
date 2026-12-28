@@ -1,0 +1,9 @@
+Package: com.mak.lyricalignment
+Name: Lyric Alignment
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Adds left, right, and center section alignment directives to timed LRC lyrics shown in Apple Music.
+Maintainer: M AK
+Author: M AK
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000), firmware (>= 17.6.1)
